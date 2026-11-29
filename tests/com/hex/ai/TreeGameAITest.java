@@ -23,6 +23,11 @@ public final class TreeGameAITest {
         check(TreeGameAI.choose(redWin, 3, 2, false, 50, 2) == 6,
                 "Blue should block an immediate red win");
 
+        byte[] endgame = {0, 0, 0, 0, 0, 1, 2, 0, 0};
+        check(WinningMoves.choose(endgame, 3, 1, false) == 2,
+                "The forced win in two turns beats wins in three or four");
+        check(Arrays.equals(endgame, new byte[]{0, 0, 0, 0, 0, 1, 2, 0, 0}), "Analysis must preserve the board");
+
         byte[] blueWin = {
                 2, 2, 0,
                 0, 0, 0,
@@ -40,6 +45,21 @@ public final class TreeGameAITest {
         check(Arrays.equals(original, opening), "Search must not mutate the caller's board");
         check(move == TreeGameAI.choose(opening, 5, 2, true, 300, 42),
                 "A fixed seed must reproduce the same choice");
+
+        int[][] rings = TreeGameAI.neighborRings(5);
+        for (int attack = 0; attack < 25; attack++) {
+            int[] ring = rings[attack];
+            for (int dir = 0; dir < 6; dir++) {
+                int gap = ring[dir], left = ring[(dir + 5) % 6], right = ring[(dir + 1) % 6];
+                if (gap < 0 || left < 0 || right < 0) continue;
+                byte[] bridge = new byte[25];
+                bridge[attack] = 1;
+                bridge[left] = bridge[right] = 2;
+                check(TreeGameAI.bridgeReply(bridge, 2, ring) == gap, "Save either orientation of a bridge");
+                bridge[gap] = 1;
+                check(TreeGameAI.bridgeReply(bridge, 2, ring) == -1, "An occupied reply is illegal");
+            }
+        }
 
         byte[] middle = new byte[121];
         middle[60] = 1;

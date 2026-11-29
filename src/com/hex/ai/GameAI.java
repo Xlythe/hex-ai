@@ -62,7 +62,9 @@ public class GameAI extends AI {
         this.gameBoard = game.gamePieces;
         AIHistoryObject state = new AIHistoryObject(pairs, n, m);
         history.add(state);
-        makeMove(game);
+        int forced = WinningMoves.choose(game, team);
+        if (forced >= 0) sendMove(game, forced / game.gameOptions.gridSize, forced % game.gameOptions.gridSize);
+        else makeMove(game);
     }
 
     @Override
