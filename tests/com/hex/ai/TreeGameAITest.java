@@ -23,6 +23,11 @@ public final class TreeGameAITest {
         check(TreeGameAI.choose(redWin, 3, 2, false, 50, 2) == 6,
                 "Blue should block an immediate red win");
 
+        byte[] endgame = {0, 0, 0, 0, 0, 1, 2, 0, 0};
+        check(WinningMoves.choose(endgame, 3, 1, false) == 2,
+                "The forced win in two turns beats wins in three or four");
+        check(Arrays.equals(endgame, new byte[]{0, 0, 0, 0, 0, 1, 2, 0, 0}), "Analysis must preserve the board");
+
         byte[] blueWin = {
                 2, 2, 0,
                 0, 0, 0,

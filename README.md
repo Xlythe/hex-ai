@@ -6,6 +6,8 @@ immediate win/block checks, and connection-path move ordering. Its pure
 `choose` method accepts a board snapshot and seed, so decisions can be tested
 without Android.
 
+All three bots take immediate wins, block immediate losses, and look for moves that give them two winning replies. With eight or fewer empty cells, they search for the fastest forced win against the best defense. Outside that search, each bot uses its own strategy.
+
 On Windows, set `JAVA_HOME` to a JDK and run `./build.ps1`. The script runs
 deterministic tactics and 20 games against random play, then creates
 `build/hex-ai.jar`. To use it in Android, copy that JAR to

@@ -111,7 +111,10 @@ public class BeeGameAI extends AI {
         // and makes its own move.
         else {
             pieces[lastMove.x + 1][lastMove.y + 1] = team == 1 ? 2 : 1;
-            Point bestMove = getBestMove();
+            int forced = WinningMoves.choose(game, team);
+            Point bestMove = forced >= 0
+                    ? new Point(gridSize - forced % gridSize, forced / gridSize + 1)
+                    : getBestMove();
             pieces[bestMove.x][bestMove.y] = team;
             int x = bestMove.x - 1;
             int y = bestMove.y - 1;

@@ -8,7 +8,6 @@ import com.hex.core.Point;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.PriorityQueue;
 import java.util.Random;
 
@@ -91,10 +90,8 @@ public final class TreeGameAI extends AI {
             throw new IllegalArgumentException("Swap is only legal after the opening move");
         }
 
-        int win = immediateWin(board, size, player);
+        int win = WinningMoves.choose(board, size, player, canSwap);
         if (win >= 0) return win;
-        int threat = immediateWin(board, size, 3 - player);
-        if (threat >= 0) return threat;
 
         double[] priority = priorities(board, size, player);
         int[] order = orderedMoves(board, priority, canSwap);
@@ -171,18 +168,7 @@ public final class TreeGameAI extends AI {
         return connected(board, size, 1) ? 1 : 2;
     }
 
-    private static int immediateWin(byte[] board, int size, int player) {
-        for (int i = 0; i < board.length; i++) {
-            if (board[i] != 0) continue;
-            board[i] = (byte) player;
-            boolean won = connected(board, size, player);
-            board[i] = 0;
-            if (won) return i;
-        }
-        return -1;
-    }
-
-    private static boolean connected(byte[] board, int size, int player) {
+    static boolean connected(byte[] board, int size, int player) {
         boolean[] seen = new boolean[board.length];
         int[] queue = new int[board.length];
         int head = 0, tail = 0;
@@ -225,7 +211,7 @@ public final class TreeGameAI extends AI {
         Integer[] ranked = new Integer[board.length];
         int count = 0;
         for (int i = 0; i < board.length; i++) if (board[i] == 0) ranked[count++] = i;
-        Arrays.sort(ranked, 0, count, Comparator.comparingDouble((Integer cell) -> priority[cell]).reversed());
+        Arrays.sort(ranked, 0, count, (a, b) -> Double.compare(priority[b], priority[a]));
         int[] moves = new int[count + (swap ? 1 : 0)];
         int offset = swap ? 1 : 0;
         if (swap) moves[0] = board.length;
@@ -250,7 +236,7 @@ public final class TreeGameAI extends AI {
         return result;
     }
 
-    private static PathDistances distances(byte[] board, int size, int player) {
+    static PathDistances distances(byte[] board, int size, int player) {
         int[] start = dijkstra(board, size, player, false);
         int[] end = dijkstra(board, size, player, true);
         int best = INF;
@@ -264,7 +250,7 @@ public final class TreeGameAI extends AI {
     private static int[] dijkstra(byte[] board, int size, int player, boolean reverse) {
         int[] distance = new int[board.length];
         Arrays.fill(distance, INF);
-        PriorityQueue<int[]> queue = new PriorityQueue<>(Comparator.comparingInt(a -> a[0]));
+        PriorityQueue<int[]> queue = new PriorityQueue<>(11, (a, b) -> a[0] - b[0]);
         for (int i = 0; i < size; i++) {
             int cell = player == 1 ? (reverse ? (size - 1) * size + i : i)
                     : (reverse ? i * size + size - 1 : i * size);
@@ -308,7 +294,7 @@ public final class TreeGameAI extends AI {
         }
     }
 
-    private static final class PathDistances {
+    static final class PathDistances {
         final int[] start;
         final int[] end;
         final int best;
