@@ -1,9 +1,6 @@
 package com.hex.ai;
 
 import com.hex.core.Game;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
 
 /** Prove short wins before letting the difficulty-specific strategy rank moves. */
 final class WinningMoves {
@@ -23,7 +20,7 @@ final class WinningMoves {
             if (cell == player) stones++;
         }
         if (canSwap || empty == board.length) return -1;
-        int win = -1, block = -1;
+        int block = -1;
         for (int cell = 0; cell < board.length; cell++) {
             if (board[cell] != 0) continue;
             if (stones >= size - 1 && winsAt(board, size, player, cell)) return cell;
@@ -31,16 +28,9 @@ final class WinningMoves {
         }
         if (block >= 0) return block;
         if (empty <= 8) {
-            Map<String,Integer> cache = new HashMap<String,Integer>();
-            int best = 0;
-            for (int cell = 0; cell < board.length; cell++) {
-                if (board[cell] != 0) continue;
-                board[cell] = (byte) player;
-                int score = -search(board, size, 3 - player, empty - 1, cache);
-                board[cell] = 0;
-                if (score > best) { best = score; win = cell; }
-            }
-        } else if (stones >= size - 2) {
+            return new Endgame(board, size, empty).choose(player);
+        }
+        if (stones >= size - 2) {
             // A stone on a two-gap connection can leave two distinct winning replies.
             TreeGameAI.PathDistances edges = TreeGameAI.distances(board, size, player);
             if (edges.best != 2) return -1;
@@ -55,7 +45,7 @@ final class WinningMoves {
                 }
             }
         }
-        return win;
+        return -1;
     }
 
     private static boolean winsAt(byte[] board, int size, int player, int cell) {
@@ -65,22 +55,63 @@ final class WinningMoves {
         return won;
     }
 
-    // At each turn, an earlier win scores higher. The opponent chooses its best reply.
-    private static int search(byte[] board, int size, int player, int empty, Map<String,Integer> cache) {
-        String key = Arrays.toString(board);
-        Integer known = cache.get(key);
-        if (known != null) return known;
-        int best = -board.length;
-        for (int cell = 0; cell < board.length; cell++) {
-            if (board[cell] != 0) continue;
-            board[cell] = (byte) player;
-            int score = TreeGameAI.connected(board, size, player) ? empty : -search(board, size, 3 - player, empty - 1, cache);
-            board[cell] = 0;
-            best = Math.max(best, score);
-            if (best == empty) break;
+    // Each initially empty cell is one base-three digit: empty, red, or blue.
+    // The fixed stones and side to move are implicit for a search from one root.
+    private static final class Endgame {
+        final byte[] board;
+        final int size;
+        final int[] cells;
+        final int[] powers;
+        final byte[] scores;
+
+        Endgame(byte[] board, int size, int empty) {
+            this.board = board;
+            this.size = size;
+            cells = new int[empty];
+            powers = new int[empty];
+            int states = 1;
+            int index = 0;
+            for (int cell = 0; cell < board.length; cell++) {
+                if (board[cell] != 0) continue;
+                cells[index] = cell;
+                powers[index++] = states;
+                states *= 3;
+            }
+            scores = new byte[states];
         }
-        cache.put(key, best);
-        return best;
+
+        int choose(int player) {
+            int best = 0;
+            int move = -1;
+            for (int i = 0; i < cells.length; i++) {
+                board[cells[i]] = (byte) player;
+                int score = -search(3 - player, cells.length - 1, player * powers[i]);
+                board[cells[i]] = 0;
+                if (score > best) {
+                    best = score;
+                    move = cells[i];
+                }
+            }
+            return move;
+        }
+
+        int search(int player, int empty, int key) {
+            if (scores[key] != 0) return scores[key];
+            int best = -cells.length;
+            for (int i = 0; i < cells.length; i++) {
+                int cell = cells[i];
+                if (board[cell] != 0) continue;
+                board[cell] = (byte) player;
+                int score = TreeGameAI.connected(board, size, player) ? empty
+                        : -search(3 - player, empty - 1, key + player * powers[i]);
+                board[cell] = 0;
+                best = Math.max(best, score);
+                if (best == empty) break;
+            }
+            // Hex has no draws, so zero denotes an unevaluated position.
+            scores[key] = (byte) best;
+            return best;
+        }
     }
 
     private WinningMoves() {}

@@ -94,21 +94,32 @@ public final class TreeGameAI extends AI {
         if (win >= 0) return win;
 
         double[] priority = priorities(board, size, player);
-        int[] order = orderedMoves(board, priority, canSwap);
-        Node root = new Node(null, -1, 3 - player, order);
+        int[] order = orderedMoves(priority);
+        Node root = new Node(null, -1, 3 - player);
+        // The swap is searched as its own root move, before ordinary placements.
+        root.nextMove = canSwap ? -1 : 0;
         Random random = new Random(seed);
+        byte[] state = new byte[board.length];
+        int[] remaining = new int[board.length];
+        int[] slots = new int[board.length];
+        int[][] neighbors = neighborRings(size);
         for (int sample = 0; sample < simulations; sample++) {
             if (owner != null && (sample & 31) == 0 && owner.getSkipMove()) break;
-            byte[] state = board.clone();
+            System.arraycopy(board, 0, state, 0, board.length);
             Node node = root;
             int turn = player;
             while (true) {
-                int capacity = Math.min(node.moves.length, 2 + (int) Math.sqrt(node.visits));
-                if (node.nextMove < node.moves.length && node.children.size() < capacity) {
-                    int move = node.moves[node.nextMove++];
+                int capacity = 2 + (int) Math.sqrt(node.visits);
+                if (node.children.size() < capacity) {
+                    while (node.nextMove >= 0 && node.nextMove < order.length && state[order[node.nextMove]] != 0) {
+                        node.nextMove++;
+                    }
+                }
+                if (node.nextMove < order.length && node.children.size() < capacity) {
+                    int move = node.nextMove == -1 ? board.length : order[node.nextMove];
+                    node.nextMove++;
                     apply(state, size, move, turn);
-                    Node child = new Node(node, move, turn,
-                            orderedMoves(state, priority, false));
+                    Node child = new Node(node, move, turn);
                     node.children.add(child);
                     node = child;
                     turn = 3 - turn;
@@ -119,10 +130,19 @@ public final class TreeGameAI extends AI {
                 apply(state, size, node.move, turn);
                 turn = 3 - turn;
             }
-            int winner = rollout(state, size, turn, priority, random);
+            int winner = rollout(state, size, turn, node.move, remaining, slots, neighbors, random);
             for (Node path = node; path != null; path = path.parent) {
                 path.visits++;
                 if (path.justMoved == winner) path.wins++;
+                // Every legal child cell belongs to at most one player in a playout.
+                // Use only direct results at a swap-eligible root: ownership can change.
+                if (path == root && canSwap) continue;
+                for (Node child : path.children) {
+                    if (state[child.move] == child.justMoved) {
+                        child.amafVisits++;
+                        if (child.justMoved == winner) child.amafWins++;
+                    }
+                }
             }
         }
         Node best = null;
@@ -130,16 +150,22 @@ public final class TreeGameAI extends AI {
             if (best == null || child.visits > best.visits
                     || child.visits == best.visits && child.wins > best.wins) best = child;
         }
-        return best == null ? order[0] : best.move;
+        return best == null ? -1 : best.move;
     }
 
     private static Node select(Node node, Random random) {
         Node best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
+        double logVisits = Math.log(node.visits + 1.0);
         for (Node child : node.children) {
-            double score = (double) child.wins / child.visits
-                    + 1.35 * Math.sqrt(Math.log(node.visits + 1.0) / child.visits)
-                    + random.nextDouble() * 1e-9;
+            double direct = (double) child.wins / child.visits;
+            // RAVE shares information about cells played later in the same simulation.
+            // Direct evidence takes over as the child receives more visits.
+            double beta = child.amafVisits / (child.amafVisits + child.visits
+                    + child.amafVisits * (child.visits / 300.0));
+            double shared = child.amafVisits == 0 ? direct : (double) child.amafWins / child.amafVisits;
+            double score = direct + beta * (shared - direct)
+                    + 0.45 * Math.sqrt(logVisits / child.visits) + random.nextDouble() * 1e-9;
             if (score > bestScore) {
                 best = child;
                 bestScore = score;
@@ -148,21 +174,48 @@ public final class TreeGameAI extends AI {
         return best;
     }
 
-    private static int rollout(byte[] board, int size, int turn, double[] priority, Random random) {
-        int[] remaining = new int[board.length];
-        int count = 0;
-        for (int i = 0; i < board.length; i++) if (board[i] == 0) remaining[count++] = i;
-        while (count > 0) {
-            double total = 0;
-            for (int i = 0; i < count; i++) total += priority[remaining[i]];
-            double ticket = random.nextDouble() * total;
-            int selected = count - 1;
-            for (int i = 0; i < count; i++) {
-                ticket -= priority[remaining[i]];
-                if (ticket < 0) { selected = i; break; }
+    static int[][] neighborRings(int size) {
+        int[][] rings = new int[size * size][6];
+        int[] dx = {1, 1, 0, -1, -1, 0};
+        int[] dy = {0, -1, -1, 0, 1, 1};
+        for (int cell = 0; cell < rings.length; cell++) {
+            for (int i = 0; i < 6; i++) {
+                int x = cell / size + dx[i], y = cell % size + dy[i];
+                rings[cell][i] = x >= 0 && y >= 0 && x < size && y < size ? x * size + y : -1;
             }
-            board[remaining[selected]] = (byte) turn;
-            remaining[selected] = remaining[--count];
+        }
+        return rings;
+    }
+
+    // If the last placement attacks a bridge, its two endpoints flank the
+    // remaining connector in the six-cell ring around the attack.
+    static int bridgeReply(byte[] board, int turn, int[] ring) {
+        for (int dir = 0; dir < 6; dir++) {
+            int gap = ring[dir];
+            if (gap < 0 || board[gap] != 0) continue;
+            int a = ring[(dir + 5) % 6], b = ring[(dir + 1) % 6];
+            if (a >= 0 && b >= 0 && board[a] == turn && board[b] == turn) return gap;
+        }
+        return -1;
+    }
+
+    private static int rollout(byte[] board, int size, int turn, int previous,
+                               int[] remaining, int[] slots, int[][] rings, Random random) {
+        int count = 0;
+        for (int i = 0; i < board.length; i++) {
+            if (board[i] == 0) {
+                slots[i] = count;
+                remaining[count++] = i;
+            }
+        }
+        while (count > 0) {
+            int reply = previous >= 0 && previous < board.length ? bridgeReply(board, turn, rings[previous]) : -1;
+            int selected = reply >= 0 ? slots[reply] : random.nextInt(count);
+            previous = remaining[selected];
+            board[previous] = (byte) turn;
+            int last = remaining[--count];
+            slots[last] = selected;
+            remaining[selected] = last;
             turn = 3 - turn;
         }
         return connected(board, size, 1) ? 1 : 2;
@@ -207,15 +260,14 @@ public final class TreeGameAI extends AI {
         throw new IllegalArgumentException("No opening stone to swap");
     }
 
-    private static int[] orderedMoves(byte[] board, double[] priority, boolean swap) {
-        Integer[] ranked = new Integer[board.length];
-        int count = 0;
-        for (int i = 0; i < board.length; i++) if (board[i] == 0) ranked[count++] = i;
-        Arrays.sort(ranked, 0, count, (a, b) -> Double.compare(priority[b], priority[a]));
-        int[] moves = new int[count + (swap ? 1 : 0)];
-        int offset = swap ? 1 : 0;
-        if (swap) moves[0] = board.length;
-        for (int i = 0; i < count; i++) moves[i + offset] = ranked[i];
+    // The root priorities are fixed for the entire search. Rank once, including
+    // the opening cell, which can become legal again after an off-diagonal swap.
+    private static int[] orderedMoves(double[] priority) {
+        Integer[] ranked = new Integer[priority.length];
+        for (int i = 0; i < ranked.length; i++) ranked[i] = i;
+        Arrays.sort(ranked, (a, b) -> Double.compare(priority[b], priority[a]));
+        int[] moves = new int[ranked.length];
+        for (int i = 0; i < ranked.length; i++) moves[i] = ranked[i];
         return moves;
     }
 
@@ -280,17 +332,17 @@ public final class TreeGameAI extends AI {
         final Node parent;
         final int move;
         final int justMoved;
-        final int[] moves;
         final ArrayList<Node> children = new ArrayList<>();
         int nextMove;
         int visits;
         int wins;
+        int amafVisits;
+        int amafWins;
 
-        Node(Node parent, int move, int justMoved, int[] moves) {
+        Node(Node parent, int move, int justMoved) {
             this.parent = parent;
             this.move = move;
             this.justMoved = justMoved;
-            this.moves = moves;
         }
     }
 

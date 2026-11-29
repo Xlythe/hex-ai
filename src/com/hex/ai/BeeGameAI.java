@@ -30,7 +30,6 @@ public class BeeGameAI extends AI {
     private final LinkedList<AIHistoryObject> history = new LinkedList<AIHistoryObject>();
     private final int gridSize, maxDepth, beamSize;
 
-    private transient EvaluationNode[][] nodesArray;
     private transient int[][] pieces;
     private transient HashMap<String, Integer> lookUpTable;
 
@@ -154,7 +153,8 @@ public class BeeGameAI extends AI {
                 // Gets the evaluation for the move by expanding
                 // the game tree.
                 pieces[i][j] = team;
-                int value = expand(1, bestValue, team == RED ? BLUE : RED, nodesArray);
+                int value = expand(1, team == RED ? bestValue : Integer.MIN_VALUE,
+                        team == BLUE ? bestValue : Integer.MAX_VALUE, team == RED ? BLUE : RED);
                 pieces[i][j] = 0;
                 tempValueArray[j][pieces.length - 1 - i] = value;
 
@@ -190,13 +190,13 @@ public class BeeGameAI extends AI {
      * 
      * @param depth
      *            the depth of the current branch
-     * @param previousBest
-     *            the best move value of parallel branches
+     * @param alpha lower bound for red
+     * @param beta upper bound for blue
      * @param currentColour
      *            the player colour to which the current branch corresponds to
      * @return the value of the current branch
      */
-    private int expand(int depth, int previousBest, int currentColour, EvaluationNode[][] nodesArray) {
+    private int expand(int depth, int alpha, int beta, int currentColour) {
         // Break early if the move is no longer needed
         if(getSkipMove()) return 0;
 
@@ -213,7 +213,7 @@ public class BeeGameAI extends AI {
             // Gets the move value of the next move.
             Move nextMove = iter.next();
             pieces[nextMove.row][nextMove.column] = currentColour;
-            int value = expand(depth + 1, bestValue, currentColour == RED ? BLUE : RED, nodesArray);
+            int value = expand(depth + 1, alpha, beta, currentColour == RED ? BLUE : RED);
             pieces[nextMove.row][nextMove.column] = 0;
 
             // Compares the last move to the best move so far
@@ -224,7 +224,9 @@ public class BeeGameAI extends AI {
             // If the current move makes the whole branch
             // too worthless to be better than any of the parallel branches,
             // stops expanding it.
-            if(currentColour == RED && bestValue > previousBest || currentColour == BLUE && bestValue < previousBest) return bestValue;
+            if (currentColour == RED) alpha = Math.max(alpha, bestValue);
+            else beta = Math.min(beta, bestValue);
+            if (alpha >= beta) return bestValue;
         }
 
         // If no moves are possible at this depth,
@@ -235,7 +237,7 @@ public class BeeGameAI extends AI {
 
     private ArrayList<Move> getMoves() {
         // Builds the evaluation board for the current position
-        nodesArray = new EvaluationNode[pieces.length][pieces.length];
+        EvaluationNode[][] nodesArray = new EvaluationNode[pieces.length][pieces.length];
         EvaluationNode.buildEvaluationBoard(pieces, nodesArray);
 
         // Generates the four two-distance arrays.
@@ -428,7 +430,7 @@ public class BeeGameAI extends AI {
         if(piecesValue != null) return piecesValue.intValue();
 
         // Builds the evaluation board for the current position
-        nodesArray = new EvaluationNode[pieces.length][pieces.length];
+        EvaluationNode[][] nodesArray = new EvaluationNode[pieces.length][pieces.length];
         EvaluationNode.buildEvaluationBoard(pieces, nodesArray);
 
         // Builds the four two-distance arrays.
